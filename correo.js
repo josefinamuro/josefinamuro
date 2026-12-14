@@ -1,22 +1,7 @@
 // Aviso por mail cuando alguien envía el formulario.
+// Usa Resend (API por HTTPS) porque Render gratis bloquea los puertos SMTP.
 require("dotenv").config();
-const nodemailer = require("nodemailer");
-
-function crearTransporte() {
-  const usuario = process.env.MAIL_USUARIO;
-  const clave = process.env.MAIL_CLAVE;
-  if (!usuario || !clave) return null; // sin configurar: no se envían avisos
-
-  const puerto = Number(process.env.MAIL_PUERTO || 465);
-  return nodemailer.createTransport({
-    host: process.env.MAIL_HOST || "smtp.gmail.com",
-    port: puerto,
-    secure: puerto === 465,
-    auth: { user: usuario, pass: clave },
-    connectionTimeout: 10000,
-    socketTimeout: 15000
-  });
-}
+const { Resend } = require("resend");
 
 function limpiar(texto) {
   return String(texto).replace(/[\r\n]+/g, " ").trim(); // evita inyección en encabezados
@@ -29,15 +14,20 @@ function escaparHtml(texto) {
 }
 
 async function avisarConsulta(datos) {
-  const transporte = crearTransporte();
-  if (!transporte) throw new Error("Mail sin configurar (revisar el archivo .env)");
+  const clave = process.env.RESEND_API_KEY;
+  const destino = process.env.MAIL_DESTINO;
+  if (!clave || !destino) {
+    throw new Error("Mail sin configurar (faltan RESEND_API_KEY o MAIL_DESTINO)");
+  }
 
+  const resend = new Resend(clave);
   const nombre = limpiar(datos.nombre);
-  await transporte.sendMail({
-    from: '"Portfolio web" <' + process.env.MAIL_USUARIO + ">",
-    to: process.env.MAIL_DESTINO || process.env.MAIL_USUARIO,
+
+  const { error } = await resend.emails.send({
+    from: "Portfolio web <onboarding@resend.dev>",
+    to: destino,
     // al responder este mail, la respuesta va directo a quien escribió
-    replyTo: { name: nombre, address: limpiar(datos.mail) },
+    replyTo: limpiar(datos.mail),
     subject: "Nueva consulta de " + nombre,
     text:
       "Nombre: " + nombre + "\n" +
@@ -51,6 +41,10 @@ async function avisarConsulta(datos) {
       "<strong>Celular:</strong> " + escaparHtml(datos.celular) + "</p>" +
       "<p>" + escaparHtml(datos.consulta).replace(/\n/g, "<br>") + "</p>"
   });
+
+  // Resend no lanza excepción: devuelve el error, así que lo lanzamos nosotros
+  // para que servidor.js lo muestre en los logs
+  if (error) throw new Error(error.message || "Resend rechazó el envío");
 }
 
 module.exports = { avisarConsulta };
